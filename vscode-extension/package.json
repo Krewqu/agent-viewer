@@ -1,0 +1,84 @@
+{
+  "name": "agent-viewer-bridge",
+  "displayName": "Agent Viewer",
+  "description": "Control panel & Copilot bridge for the Agent Viewer screenshot analysis tool",
+  "version": "0.2.0",
+  "publisher": "agent-viewer",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": ["Other"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "agentViewerBridge.start",
+        "title": "Agent Viewer: Start Copilot Bridge"
+      },
+      {
+        "command": "agentViewerBridge.stop",
+        "title": "Agent Viewer: Stop Copilot Bridge"
+      },
+      {
+        "command": "agentViewer.startServer",
+        "title": "Agent Viewer: Start Control Server"
+      },
+      {
+        "command": "agentViewer.openPanel",
+        "title": "Agent Viewer: Open Panel"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "agentViewer",
+          "title": "Agent Viewer",
+          "icon": "$(eye)"
+        }
+      ]
+    },
+    "views": {
+      "agentViewer": [
+        {
+          "type": "webview",
+          "id": "agentViewer.controlPanel",
+          "name": "Control Panel"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Agent Viewer",
+      "properties": {
+        "agentViewerBridge.port": {
+          "type": "number",
+          "default": 23119,
+          "description": "Port for the local Copilot bridge HTTP server"
+        },
+        "agentViewerBridge.autoStart": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically start the Copilot bridge when VS Code opens"
+        },
+        "agentViewer.autoStartServer": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically launch the Python control server when VS Code opens"
+        },
+        "agentViewer.controlPort": {
+          "type": "number",
+          "default": 23120,
+          "description": "Port for the Python control server"
+        },
+        "agentViewer.pythonPath": {
+          "type": "string",
+          "default": "python",
+          "description": "Path to the Python executable"
+        }
+      }
+    }
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.90.0"
+  }
+}

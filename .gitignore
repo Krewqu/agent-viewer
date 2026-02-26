@@ -1,0 +1,25 @@
+.env
+config.yaml
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+dist/
+build/
+*.egg-info/
+# Temp files from automation scripts
+_*_log.txt
+_out.txt
+_err.txt
+_browser_log.txt
+_step1_navigate.py
+_step1_out.txt
+_click_create.py
+_submit_form.py
+_console_submit.py
+_console_create.py
+_precise_click.py
+_precise_create.py
+_full_create.py
+_auto_create.py

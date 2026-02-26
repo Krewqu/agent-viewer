@@ -1,0 +1,38 @@
+# Agent Viewer – Configuration
+# Copy this file to config.yaml and fill in your settings.
+
+# ─── AI Provider ─────────────────────────────────────────
+# Options: "anthropic", "openai", "vscode-lm"
+provider: "anthropic"
+
+# ─── Anthropic settings ─────────────────────────────────
+api_key: ""                       # Anthropic API key (or set ANTHROPIC_API_KEY env var)
+model: "claude-sonnet-4-20250514"  # claude-sonnet-4-20250514, claude-opus-4-20250514, etc.
+
+# ─── OpenAI-compatible settings ─────────────────────────
+# Used when provider is "openai". Works with OpenAI, Azure OpenAI,
+# LM Studio, Ollama, or any OpenAI-compatible API.
+# openai_api_key: ""              # OpenAI API key (or set OPENAI_API_KEY env var)
+# openai_base_url: ""             # Base URL (e.g. http://localhost:1234/v1 for LM Studio)
+# model: "gpt-4o"                 # Model name
+
+# ─── VS Code LM (Copilot) settings ─────────────────────
+# Used when provider is "vscode-lm". Requires the companion
+# VS Code extension to be running.
+# vscode_lm_endpoint: "http://127.0.0.1:23119/v1"
+
+# ─── Agent defaults ─────────────────────────────────────
+mode: "step_by_step"               # "step_by_step" or "continuous"
+confidence_threshold: 0.70         # below this → always ask user
+loop_interval: 2.0                 # seconds between ticks in continuous mode
+max_steps: 100                     # safety limit
+
+# ─── Image settings ─────────────────────────────────────
+max_image_width: 1920
+max_image_height: 1080
+
+# ─── System prompt ───────────────────────────────────────
+# Leave blank to use the built-in default.
+# Or set to a preset name (e.g. "powerbi") to load from presets/ folder.
+# Or set to a file path to load a custom prompt.
+system_prompt: ""
