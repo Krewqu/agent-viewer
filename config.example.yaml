@@ -23,13 +23,21 @@ model: "claude-sonnet-4-20250514"  # claude-sonnet-4-20250514, claude-opus-4-202
 
 # ─── Agent defaults ─────────────────────────────────────
 mode: "step_by_step"               # "step_by_step" or "continuous"
-confidence_threshold: 0.70         # below this → always ask user
+confidence_threshold: 0.70         # below this → always ask user (agent loop)
 loop_interval: 2.0                 # seconds between ticks in continuous mode
 max_steps: 100                     # safety limit
 
+# ─── Auto mode defaults ─────────────────────────────────
+# These apply to POST /auto (autonomous goal-driven loop).
+auto_confidence_threshold: 0.40    # auto mode acts on ≥40% confidence
+auto_settle_secs: 2.0             # wait this long after each action before next capture
+
 # ─── Image settings ─────────────────────────────────────
-max_image_width: 1920
-max_image_height: 1080
+# The server uses adaptive sizing for wide monitors (sends 2560×1080 for
+# ≥3440px-wide screens, otherwise 1920×1080).  These overrides only apply
+# if you need to force specific dimensions.
+# max_image_width: 1920
+# max_image_height: 1080
 
 # ─── System prompt ───────────────────────────────────────
 # Leave blank to use the built-in default.

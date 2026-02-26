@@ -8,11 +8,13 @@ Usage::
     from agent_viewer_client import AgentViewer
 
     av = AgentViewer()                 # default: http://127.0.0.1:23120
-    av.scan("Power BI Desktop")        # find app, set region
+    av.focus_window(title="Firefox")   # ⚠️ focus BEFORE typing/hotkeys
+    av.scan("Firefox")                 # find app, set region
     result = av.capture()              # AI analysis
     print(result["summary"])
     av.click(500, 300)                 # click absolute screen coords
-    av.type_text("Hello!")
+    av.verified_click(500, 300)        # click + verify UI changed
+    av.type_text("Hello!")             # clipboard-paste (fast, Unicode)
     av.hotkey("ctrl", "s")
 """
 
@@ -110,13 +112,63 @@ class AgentViewer:
     def move_to(self, x: int, y: int) -> dict:
         return self._post("/action", {"action": "move_to", "x": x, "y": y})
 
+    def wait(self, seconds: float = 1.0) -> dict:
+        return self._post("/action", {"action": "wait", "seconds": seconds})
+
+    # ── Window Management ─────────────────────────────────────────
+
+    def focus_window(self, title: str = "", pid: int = 0, exe: str = "") -> dict:
+        """Focus (bring to front) a window by title substring, PID, or exe name.
+        Always call this before typing or using hotkeys!
+        """
+        payload: dict[str, Any] = {}
+        if title:
+            payload["title"] = title
+        if pid:
+            payload["pid"] = pid
+        if exe:
+            payload["exe"] = exe
+        return self._post("/focus", payload)
+
+    def active_window(self) -> dict:
+        """Get the currently focused window title.
+        Returns {"title": "...", "pid": N, "exe": "..."}.
+        """
+        return self._get("/active_window")
+
+    def verified_click(self, x: int, y: int, button: str = "left",
+                       radius: int = 80, settle: float = 0.5) -> dict:
+        """Click and verify the UI changed around the click point.
+        Returns {"ok": true, "changed": true/false, "similarity": 0.0-1.0}.
+        """
+        return self._post("/verified_click", {
+            "x": x, "y": y, "button": button,
+            "radius": radius, "settle": settle,
+        })
+
     # ── Automation ────────────────────────────────────────────────
 
-    def auto(self, target: str = "", goal: str = "", max_steps: int = 3, sync: bool = True) -> dict:
-        """Run autonomous loop: scan → analyze → act → verify."""
+    def auto(self, target: str = "", goal: str = "", max_steps: int = 5,
+             sync: bool = True, observe_first: bool = False,
+             confidence_threshold: float = 0.40,
+             max_actions_per_step: int = 3) -> dict:
+        """Run autonomous loop: scan → analyze → act → verify.
+
+        Args:
+            target: App name to find/focus.
+            goal: Natural language goal.
+            max_steps: Max analysis-action cycles (default 5).
+            sync: If True, blocks until complete.
+            observe_first: If True, step 1 is observation-only (default False).
+            confidence_threshold: Min confidence to auto-execute (default 0.40).
+            max_actions_per_step: Actions per analysis cycle (default 3).
+        """
         return self._post("/auto", {
             "target": target, "goal": goal,
             "max_steps": max_steps, "sync": sync,
+            "observe_first": observe_first,
+            "confidence_threshold": confidence_threshold,
+            "max_actions_per_step": max_actions_per_step,
         })
 
     # ── Agent Loop Control ────────────────────────────────────────
@@ -169,6 +221,38 @@ class AgentViewer:
 
     def vscode_commands(self) -> dict:
         return self._post("/vscode", {"action": "commands"})
+
+    # ── Text & Clipboard ──────────────────────────────────────────
+
+    def read_text(self) -> str:
+        """Read ALL text from the focused window (Ctrl+A → Ctrl+C → returns text).
+        Much faster and more accurate than screenshot-based reading."""
+        result = self._post("/read_text")
+        return result.get("text", "")
+
+    def get_clipboard(self) -> str:
+        """Read current clipboard content."""
+        result = self._get("/clipboard")
+        return result.get("text", "")
+
+    def set_clipboard(self, text: str) -> dict:
+        """Set clipboard content."""
+        return self._post("/clipboard", {"text": text})
+
+    # ── Window & Tab Navigation ───────────────────────────────────
+
+    def list_windows(self) -> list[dict]:
+        """List all visible windows with title, pid, and exe."""
+        result = self._get("/list_windows")
+        return result.get("windows", [])
+
+    def next_tab(self) -> dict:
+        """Switch to next tab (Ctrl+Tab). Works in any tabbed app."""
+        return self.action("next_tab")
+
+    def prev_tab(self) -> dict:
+        """Switch to previous tab (Ctrl+Shift+Tab). Works in any tabbed app."""
+        return self.action("prev_tab")
 
     # ── Internals ─────────────────────────────────────────────────
 

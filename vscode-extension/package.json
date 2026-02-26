@@ -2,10 +2,10 @@
   "name": "agent-viewer-bridge",
   "displayName": "Agent Viewer",
   "description": "Control panel & Copilot bridge for the Agent Viewer screenshot analysis tool",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "agent-viewer",
   "engines": {
-    "vscode": "^1.90.0"
+    "vscode": "^1.95.0"
   },
   "categories": ["Other"],
   "activationEvents": ["onStartupFinished"],
@@ -47,6 +47,71 @@
         }
       ]
     },
+    "languageModelTools": [
+      {
+        "name": "agentViewer_see",
+        "displayName": "See the Screen",
+        "toolReferenceName": "agentViewer_see",
+        "icon": "$(eye)",
+        "modelDescription": "Capture a screenshot of the desktop and get AI analysis of what's visible. Returns description of UI elements with their absolute screen coordinates. Use this to see what's on screen before performing actions. Optionally specify a target app name to find that application's window. IMPORTANT: After performing actions, call this again to verify the result.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "description": "App name to find on screen (e.g. 'Firefox', 'Power BI Desktop'). If provided, finds the app window and captures it. If empty, captures the current region or full screen."
+            }
+          }
+        }
+      },
+      {
+        "name": "agentViewer_act",
+        "displayName": "Desktop Action",
+        "toolReferenceName": "agentViewer_act",
+        "icon": "$(play)",
+        "modelDescription": "Perform a desktop action: click, type text, press keys, hotkeys, scroll, focus windows. Use screen coordinates from agentViewer_see results. CRITICAL: Always use focus_window before typing or hotkeys to ensure the correct window is active. type_text uses clipboard paste (fast, Unicode-safe).",
+        "inputSchema": {
+          "type": "object",
+          "required": ["action"],
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": ["click", "double_click", "right_click", "type_text", "press_key", "hotkey", "scroll", "focus_window", "drag", "move", "wait", "read_text", "get_clipboard", "set_clipboard", "next_tab", "prev_tab", "list_windows"],
+              "description": "The action to perform. read_text: select-all+copy and return text from the focused window. get_clipboard/set_clipboard: read/write system clipboard. next_tab/prev_tab: Ctrl+Tab cycling. list_windows: list all visible windows."
+            },
+            "x": { "type": "number", "description": "X screen coordinate (for click, scroll, drag, move)" },
+            "y": { "type": "number", "description": "Y screen coordinate (for click, scroll, drag, move)" },
+            "text": { "type": "string", "description": "Text to type (for type_text, uses clipboard paste)" },
+            "key": { "type": "string", "description": "Key name (for press_key): enter, tab, escape, backspace, delete, up, down, left, right, home, end, f1-f12" },
+            "keys": { "type": "array", "items": { "type": "string" }, "description": "Key combination (for hotkey): ['ctrl', 'c'], ['alt', 'f4'], ['ctrl', 'shift', 'k']" },
+            "title": { "type": "string", "description": "Window title substring (for focus_window)" },
+            "button": { "type": "string", "description": "Mouse button: left, right, middle (default: left)" },
+            "clicks": { "type": "number", "description": "Scroll amount (positive=up, negative=down)" },
+            "seconds": { "type": "number", "description": "Wait duration in seconds (for wait action)" },
+            "start_x": { "type": "number", "description": "Drag start X" },
+            "start_y": { "type": "number", "description": "Drag start Y" },
+            "end_x": { "type": "number", "description": "Drag end X" },
+            "end_y": { "type": "number", "description": "Drag end Y" }
+          }
+        }
+      },
+      {
+        "name": "agentViewer_auto",
+        "displayName": "Autonomous Goal",
+        "toolReferenceName": "agentViewer_auto",
+        "icon": "$(rocket)",
+        "modelDescription": "Run Agent Viewer in fully autonomous mode to achieve a multi-step goal. The agent will repeatedly capture the screen, analyze it, and perform actions until the goal is achieved or max_steps is reached. Use for complex multi-step desktop tasks. Returns the final screen state and step history.",
+        "inputSchema": {
+          "type": "object",
+          "required": ["goal"],
+          "properties": {
+            "target": { "type": "string", "description": "App name to target (e.g. 'Firefox', 'Power BI')" },
+            "goal": { "type": "string", "description": "Natural language description of what to achieve" },
+            "max_steps": { "type": "number", "description": "Maximum analysis-action cycles (default: 5, increase for complex tasks)" }
+          }
+        }
+      }
+    ],
     "configuration": {
       "title": "Agent Viewer",
       "properties": {
@@ -79,6 +144,6 @@
     }
   },
   "devDependencies": {
-    "@types/vscode": "^1.90.0"
+    "@types/vscode": "^1.95.0"
   }
 }

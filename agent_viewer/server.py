@@ -45,7 +45,7 @@ from .analyzer import (
 import mss
 
 from .capture import Region, capture_region, capture_full_screen, get_full_screen_region, image_to_base64
-from .controls import execute_action, ActionResult, configure_mouse_safety, get_mouse_safety_config
+from .controls import execute_action, ActionResult, configure_mouse_safety, get_mouse_safety_config, focus_window as _focus_window, get_active_window_title, list_windows as _list_windows, get_clipboard as _get_clipboard, set_clipboard as _set_clipboard, read_text as _read_text
 from .orchestrator import AgentOrchestrator, AgentMode, AgentState, StepRecord
 from .region_selector import select_region_blocking
 
@@ -53,8 +53,25 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_PORT = 23120  # one above the bridge port
 
-# Image size sent to the LM – smaller = faster
-_LM_IMAGE_MAX = (1280, 900)
+# Image size sent to the LM – adaptive for wide/ultrawide monitors.
+# Small images = faster AI responses, but coordinates are less precise.
+_LM_IMAGE_MAX_DEFAULT = (1280, 900)
+_LM_IMAGE_MAX_WIDE = (1920, 1080)       # ≥2560px monitors
+_LM_IMAGE_MAX_ULTRAWIDE = (2560, 1080)  # ≥3440px monitors (21:9)
+
+
+def _lm_image_max(region_width: int = 0) -> tuple[int, int]:
+    """Choose the LM image max resolution based on the capture region width.
+
+    Wide/ultrawide monitors need higher resolution images so that small
+    UI targets (buttons, links) remain large enough in pixel-space for
+    the AI to point at them accurately.
+    """
+    if region_width >= 3400:
+        return _LM_IMAGE_MAX_ULTRAWIDE
+    if region_width >= 2500:
+        return _LM_IMAGE_MAX_WIDE
+    return _LM_IMAGE_MAX_DEFAULT
 
 # Allowed CORS origins (localhost only)
 _ALLOWED_ORIGINS = {
@@ -249,6 +266,50 @@ class AgentControlServer:
             converted.append(act)
         return converted
 
+    def verified_click(self, x: int, y: int, button: str = "left",
+                       radius: int = 80, settle: float = 0.5) -> dict:
+        """Click at (x, y) in screen coords and verify the UI changed.
+
+        Captures a small region around the click point before and after,
+        then compares them.  Returns a dict with success + whether the
+        UI visibly changed.
+        """
+        virt = get_full_screen_region()
+        # Build a small capture region around the click point
+        left = max(x - radius, virt.left)
+        top = max(y - radius, virt.top)
+        width = min(radius * 2, virt.left + virt.width - left)
+        height = min(radius * 2, virt.top + virt.height - top)
+        probe = Region(left=left, top=top, width=width, height=height)
+
+        # Before snapshot
+        before_img = capture_region(probe)
+
+        # Execute the click
+        ar = execute_action("click", x=x, y=y, button=button)
+        time.sleep(settle)
+
+        # After snapshot
+        after_img = capture_region(probe)
+
+        # Compare: compute per-pixel difference
+        import numpy as np  # type: ignore
+        b = np.array(before_img, dtype=np.float32)
+        a = np.array(after_img, dtype=np.float32)
+        diff = np.mean(np.abs(a - b))
+        changed = diff > 5.0  # threshold: average pixel change > 5 out of 255
+
+        self._log(
+            f"Verified click ({x},{y}): {'UI changed' if changed else 'no change detected'} "
+            f"(diff={diff:.1f})"
+        )
+        return {
+            "click_success": ar.success,
+            "click_details": ar.details,
+            "ui_changed": changed,
+            "pixel_diff": round(diff, 2),
+        }
+
     def single_capture(self) -> Optional[AnalysisResult]:
         if self.region is None:
             return None
@@ -257,8 +318,9 @@ class AgentControlServer:
         img = capture_region(self.region)
         orig_w, orig_h = img.size
         # Downscale for LM speed – coords come back in downscaled-image space
+        # Adaptive: wider regions get higher resolution so small targets stay clickable
         from .capture import _downscale
-        small = _downscale(img, _LM_IMAGE_MAX)
+        small = _downscale(img, _lm_image_max(self.region.width))
         sm_w, sm_h = small.size
         region_ctx = (
             f"Image size: {sm_w}x{sm_h} pixels.\n"
@@ -412,7 +474,7 @@ class AgentControlServer:
         self._log(f"Smart scan: re-capturing region {located_region}…")
         focused_img = capture_region(located_region)
         from .capture import _downscale
-        small = _downscale(focused_img, _LM_IMAGE_MAX)
+        small = _downscale(focused_img, _lm_image_max(located_region.width))
         sm_w, sm_h = small.size
         detail_analyzer = self._create_analyzer(provider)
         region_ctx = (
@@ -432,18 +494,21 @@ class AgentControlServer:
     def auto_act(self, target: str = "", goal: str = "",
                  max_steps: int = 5,
                  confidence_threshold: float = 0.0,
-                 max_actions_per_step: int = 1,
-                 observe_first: bool = True) -> list[dict]:
-        """Full autonomous loop: scan → analyze → (maybe) execute ONE action → re-verify.
+                 max_actions_per_step: int = 3,
+                 observe_first: bool = False) -> list[dict]:
+        """Full autonomous loop: scan → analyze → execute action(s) → re-verify.
 
-        Policy:
-        * **observe_first** – the first step is always observation-only (no
-          clicks).  This gives the model a chance to describe the screen
-          before committing to an action.
-        * **confidence_threshold** – actions whose overall analysis confidence
-          is below this value are skipped (default pulled from config, or 0.65).
-        * **max_actions_per_step** – execute at most N actions per step before
-          re-capturing.  Default ``1`` (safest – act, then verify).
+        Policy
+        ------
+        * **observe_first** – when True the first step is observation-only.
+          Default changed to False so callers get immediate action.
+        * **confidence_threshold** – actions below this confidence are
+          skipped.  Default lowered to 0.40 (the previous 0.65 blocked
+          nearly every action from vscode-lm).
+        * **max_actions_per_step** – execute up to N actions per step
+          before re-capturing.  Raised to 3 so multi-action plans
+          (e.g. focus window → click address bar → type URL) work in
+          one step.
 
         Returns a list of step dicts describing what happened.
         """
@@ -451,7 +516,7 @@ class AgentControlServer:
         self._auto_steps = []
         steps = self._auto_steps
         conf_thresh = confidence_threshold or float(
-            self.config.get("auto_confidence_threshold", 0.65)
+            self.config.get("auto_confidence_threshold", 0.40)
         )
 
         for step_i in range(max_steps):
@@ -552,7 +617,7 @@ class AgentControlServer:
 
     def get_screenshot_b64(self) -> str:
         if self.region is None:
-            return ""
+            self.set_full_screen()
         img = capture_region(self.region)
         return image_to_base64(img, fmt="PNG", max_size=(640, 480))
 
@@ -723,6 +788,21 @@ def _make_handler(ctrl: AgentControlServer):
                             "error": r.error,
                         })
                 self._json_response({"history": history})
+            elif self.path == "/active_window":
+                title = get_active_window_title()
+                self._json_response({"title": title})
+            elif self.path == "/list_windows":
+                try:
+                    windows = _list_windows()
+                    self._json_response({"windows": windows})
+                except Exception as e:
+                    self._json_response({"error": str(e)}, 500)
+            elif self.path == "/clipboard":
+                try:
+                    result = _get_clipboard()
+                    self._json_response({"text": result.details})
+                except Exception as e:
+                    self._json_response({"error": str(e)}, 500)
             else:
                 self._json_response({"error": "not found"}, 404)
 
@@ -832,22 +912,65 @@ def _make_handler(ctrl: AgentControlServer):
                     except Exception as e:
                         self._json_response({"result": "error", "error": str(e)}, 500)
 
+            elif self.path == "/focus":
+                # Focus a window by title, pid, or exe name
+                title = data.get("title", "")
+                pid = int(data.get("pid", 0))
+                exe = data.get("exe", "")
+                if not title and not pid and not exe:
+                    self._json_response(
+                        {"result": "error", "error": "Provide 'title', 'pid', or 'exe'"},
+                        400,
+                    )
+                else:
+                    ar = _focus_window(title=title, pid=pid, exe=exe)
+                    ctrl._log(f"Focus window: {ar.details}")
+                    self._json_response({
+                        "result": "ok" if ar.success else "error",
+                        "success": ar.success,
+                        "details": ar.details,
+                    })
+
+            elif self.path == "/verified_click":
+                # Click and verify the UI changed
+                try:
+                    x = int(data["x"])
+                    y = int(data["y"])
+                except (KeyError, TypeError, ValueError) as e:
+                    self._json_response({"result": "error", "error": f"Missing x/y: {e}"}, 400)
+                    return
+                button = data.get("button", "left")
+                radius = int(data.get("radius", 80))
+                settle = float(data.get("settle", 0.5))
+                result = ctrl.verified_click(x, y, button=button, radius=radius, settle=settle)
+                self._json_response({"result": "ok", **result})
+
             elif self.path == "/auto":
                 # Full auto: scan → analyze → execute → re-verify (async)
                 target = data.get("target", "")
                 goal = data.get("goal", "")
-                max_steps = int(data.get("max_steps", 3))
+                max_steps = int(data.get("max_steps", 5))
+                observe_first = bool(data.get("observe_first", False))
+                confidence_threshold = float(data.get("confidence_threshold", 0))
+                max_actions = int(data.get("max_actions_per_step", 3))
                 sync = data.get("sync", False)  # set true to block
+
+                auto_kwargs = dict(
+                    target=target, goal=goal, max_steps=max_steps,
+                    observe_first=observe_first,
+                    confidence_threshold=confidence_threshold,
+                    max_actions_per_step=max_actions,
+                )
                 if sync:
                     try:
-                        steps = ctrl.auto_act(target=target, goal=goal, max_steps=max_steps)
+                        steps = ctrl.auto_act(**auto_kwargs)
                         self._json_response({"result": "ok", "steps": steps, "region": str(ctrl.region)})
                     except Exception as e:
                         self._json_response({"result": "error", "error": str(e)}, 500)
                 else:
                     def _run_auto():
                         try:
-                            ctrl.auto_act(target=target, goal=goal, max_steps=max_steps)
+                            ctrl.auto_act(**auto_kwargs)
                         except Exception as e:
                             ctrl._log(f"Auto error: {e}")
                             ctrl._auto_running = False
@@ -902,6 +1025,23 @@ def _make_handler(ctrl: AgentControlServer):
                         self._json_response(resp_data)
                     except Exception as e:
                         self._json_response({"error": str(e)}, 502)
+
+            elif self.path == "/clipboard":
+                # POST /clipboard — set clipboard text
+                text = data.get("text", "")
+                try:
+                    _set_clipboard(text)
+                    self._json_response({"result": "ok", "length": len(text)})
+                except Exception as e:
+                    self._json_response({"result": "error", "error": str(e)}, 500)
+
+            elif self.path == "/read_text":
+                # POST /read_text — Ctrl+A → Ctrl+C → return clipboard → restore
+                try:
+                    result = _read_text()
+                    self._json_response({"result": "ok", "text": result.details, "length": len(result.details)})
+                except Exception as e:
+                    self._json_response({"result": "error", "error": str(e)}, 500)
 
             elif self.path == "/region/clear":
                 ctrl.region = None

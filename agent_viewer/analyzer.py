@@ -409,20 +409,32 @@ Available actions:
 - right_click(x, y)
 - drag_to(start_x, start_y, end_x, end_y)
 - scroll(x, y, clicks)  [positive=up, negative=down]
-- type_text(text)
-- type_unicode(text)
+- type_text(text)  — pastes via clipboard (Unicode-safe, fast, reliable)
+- type_unicode(text)  — same as type_text (clipboard paste)
 - press_key(key)  [e.g. "enter", "tab", "escape", "f5"]
 - hotkey(key1, key2, ...)  [e.g. "ctrl", "s"]
 - select_all_copy()
 - paste()
 - undo()
 - wait(seconds)
+- focus_window(title="window title substring")  — bring a window to the foreground by title
 
-COORDINATES MUST BE IN IMAGE PIXEL SPACE:
-- (0, 0) is the top-left corner of the image you receive
-- (image_width-1, image_height-1) is the bottom-right corner
-- Point at the CENTER of the target element
-- The system converts image coordinates to screen coordinates automatically
+IMPORTANT WORKFLOW TIPS:
+- Before typing or using hotkeys, ALWAYS make sure the correct window is focused.
+  If unsure, use focus_window(title="...") first.
+- After clicking, the focus may shift — verify before typing.
+- Use focus_window before hotkey(ctrl, l) to ensure the address bar shortcut
+  goes to the browser, not another application.
+
+COORDINATE RULES (CRITICAL):
+- All x/y values MUST be in IMAGE PIXEL SPACE — (0,0) is top-left of the image.
+- The system automatically converts image coordinates to screen coordinates.
+- Point at the EXACT CENTER of the target element (button text, icon, link text).
+- For small buttons (< 30px wide in the image), be extra precise — a few pixels
+  off can miss the target entirely.
+- For text links, aim at the middle of the link text, not the edge.
+- Double-check your coordinates against the image dimensions given in context.
+- When in doubt, prefer clicking slightly INSIDE the element rather than on its edge.
 
 Be precise with coordinates.  Check the extra context for exact image dimensions.
 """

@@ -16,6 +16,15 @@ A Windows desktop automation tool that:
 It exposes a **REST API** (default port `23120`) so any client — a VS Code extension,
 a script, or another agent — can drive it programmatically.
 
+### What's New
+
+- **Window focus management** — `POST /focus` and `GET /active_window` prevent the #1 automation failure: typing in the wrong window
+- **Verified clicks** — `POST /verified_click` captures before/after screenshots to confirm a click hit its target
+- **Clipboard-based typing** — `type_text` now pastes via clipboard (fast, Unicode-safe, reliable)
+- **Adaptive image resolution** — ultrawide monitors (≥3440px) get 2560×1080 images so small buttons stay clickable
+- **Better auto mode** — defaults: 5 steps, 3 actions/step, `observe_first=false`, confidence threshold 0.40
+- **Mouse restore OFF** — no more cursor-jump-back refocusing the wrong window
+
 ---
 
 ## Prerequisites
@@ -23,7 +32,7 @@ a script, or another agent — can drive it programmatically.
 | Requirement          | Minimum   | Notes |
 |----------------------|-----------|-------|
 | Python               | 3.10+     | 3.11 or 3.12 recommended |
-| OS                   | Windows   | Uses `mss` + `pyautogui` (Linux/macOS possible but untested) |
+| OS                   | Windows   | Uses `mss` + `pyautogui` + Win32 API (Linux/macOS possible but untested) |
 | AI Provider (pick 1) | See below | At least one is required |
 
 ### AI Provider Options
@@ -41,7 +50,7 @@ a script, or another agent — can drive it programmatically.
 ### 1. Clone or copy the project
 
 ```powershell
-git clone <repo-url> C:\Agent-viewer
+git clone https://github.com/Krewqu/agent-viewer.git C:\Agent-viewer
 cd C:\Agent-viewer
 ```
 
@@ -131,6 +140,36 @@ curl http://127.0.0.1:23119/v1/vscode/state
 
 ---
 
+## First Automation (Quick Test)
+
+After the server is running, test with this Python snippet:
+
+```python
+import requests, time
+
+BASE = "http://127.0.0.1:23120"
+
+# 1. Check server is up
+print(requests.get(f"{BASE}/status").json()["state"])  # "idle"
+
+# 2. Check which window is focused
+print(requests.get(f"{BASE}/active_window").json()["title"])
+
+# 3. Focus a specific window (ALWAYS do this before typing!)
+requests.post(f"{BASE}/focus", json={"title": "Notepad"})
+time.sleep(0.3)
+
+# 4. Type something
+requests.post(f"{BASE}/action", json={"action": "type_text", "text": "Hello from Agent Viewer!"})
+
+# 5. Full-screen capture + AI analysis
+requests.post(f"{BASE}/region/full")
+result = requests.post(f"{BASE}/capture").json()
+print(result["analysis"]["observation"])
+```
+
+---
+
 ## Deploying to a New Project
 
 Agent Viewer is a standalone tool — it doesn't need to live inside your project.
@@ -143,50 +182,48 @@ To use it from another project:
 ### Embedding as a submodule
 
 ```powershell
-git submodule add <repo-url> tools/agent-viewer
+git submodule add https://github.com/Krewqu/agent-viewer.git tools/agent-viewer
 pip install -r tools/agent-viewer/requirements.txt
 python -m tools.agent-viewer.agent_viewer --port 23120
 ```
 
----
+### Copy the client library
 
-## Configuration Reference
+Drop `agent_viewer_client.py` into your project for a clean Python interface:
 
-All settings go in `config.yaml` (or pass via CLI / env vars).
+```python
+from agent_viewer_client import AgentViewer
 
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| `provider` | string | `"anthropic"` | AI provider: `anthropic`, `openai`, `vscode-lm` |
-| `api_key` | string | `""` | Anthropic API key (or `ANTHROPIC_API_KEY` env var) |
-| `openai_api_key` | string | `""` | OpenAI API key (or `OPENAI_API_KEY` env var) |
-| `openai_base_url` | string | `""` | OpenAI-compatible base URL |
-| `model` | string | `"claude-sonnet-4-20250514"` | Model name |
-| `mode` | string | `"step_by_step"` | Agent mode: `step_by_step` or `continuous` |
-| `confidence_threshold` | float | `0.70` | Below this → always ask user |
-| `loop_interval` | float | `2.0` | Seconds between ticks in continuous mode |
-| `max_steps` | int | `100` | Safety limit for agent loop |
-| `system_prompt` | string | `""` | Custom system prompt or preset name |
-| `auth_token` | string | `""` | Optional API auth token (or `AGENT_VIEWER_TOKEN` env) |
-
-### CLI Flags
-
-| Flag | Description |
-|------|-------------|
-| `-c`, `--config` | Path to YAML config file |
-| `-p`, `--port`   | Server port (default: `23120`) |
-| `--provider`     | Override provider |
-| `-v`, `--verbose` | Debug logging |
+av = AgentViewer()
+av.focus_window("Firefox")             # focus browser first!
+av.hotkey("ctrl", "l")                 # address bar
+av.type_text("https://example.com")    # clipboard paste
+av.press_key("enter")
+```
 
 ---
 
-## Network Ports
+## Key Configuration
 
-| Port  | Service | Purpose |
-|-------|---------|---------|
-| 23120 | Python server | Main control API |
-| 23119 | VS Code extension | Copilot bridge + VS Code commands |
+### config.yaml
 
-Both bind to `127.0.0.1` only. No external access unless you configure otherwise.
+```yaml
+provider: "vscode-lm"                  # anthropic | openai | vscode-lm
+confidence_threshold: 0.70             # agent loop: below this → ask user
+auto_confidence_threshold: 0.40        # /auto endpoint: below this → skip action
+mode: "step_by_step"                   # step_by_step | continuous
+loop_interval: 2.0                     # seconds between agent ticks
+max_steps: 100                         # safety limit
+auto_settle_secs: 2.0                  # wait between /auto steps for UI to settle
+```
+
+### Environment Variables
+
+| Variable | Purpose |
+|----------|---------|
+| `ANTHROPIC_API_KEY` | Anthropic API key |
+| `OPENAI_API_KEY` | OpenAI API key |
+| `AGENT_VIEWER_TOKEN` | Optional auth token for the REST API |
 
 ---
 
@@ -194,32 +231,24 @@ Both bind to `127.0.0.1` only. No external access unless you configure otherwise
 
 | Problem | Solution |
 |---------|----------|
-| `Address already in use` | Kill existing process: `Get-NetTCPConnection -LocalPort 23120 \| Stop-Process` |
-| `No module named 'agent_viewer'` | Run from the project root: `cd C:\Agent-viewer` |
-| VS Code bridge not responding | Reload VS Code window (`Ctrl+Shift+P` → "Reload Window") |
+| `Address already in use` on port 23120 | `Get-NetTCPConnection -LocalPort 23120 \| ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }` |
+| `No module named 'agent_viewer'` | Run from project root: `cd C:\Agent-viewer` |
+| Typing goes to wrong window | Use `POST /focus {"title": "..."}` before keyboard actions |
+| Click misses the button | Use `POST /verified_click` or narrow capture region |
+| VS Code bridge not responding | Reload VS Code: `Ctrl+Shift+P` → "Reload Window" |
 | Copilot model not available | Ensure GitHub Copilot extension is active and signed in |
-| `pyautogui.FailSafeException` | Mouse hit screen corner. This is a safety feature. |
-| Screenshots are black | Some apps (DRM-protected) block screen capture |
+| `pyautogui.FailSafeException` | Mouse hit screen corner — safety feature, just retry |
+| Auto mode skips all actions | Lower `confidence_threshold` or use manual capture → action loop |
+| `__pycache__` import errors after code changes | `Remove-Item -Recurse -Force agent_viewer\__pycache__` then restart |
 
 ---
 
-## Custom System Prompts (Presets)
+## Full Documentation
 
-Place `.txt` files in the `presets/` folder:
-
-```
-presets/
-  powerbi.txt      # Power BI troubleshooting agent
-  your_app.txt     # Your custom prompt
-```
-
-Use with: `python -m agent_viewer --config config.yaml` and set `system_prompt: "your_app"` in config,
-or `--preset your_app` on the CLI.
-
-A preset should tell the AI:
-- What application it's looking at
-- What to observe and diagnose
-- What actions are safe / unsafe
-- What format to respond in
-
-See `presets/powerbi.txt` for a full example.
+| Document | Contents |
+|----------|----------|
+| [README.md](README.md) | Overview, features, quick start |
+| [AGENT_INSTRUCTIONS.md](AGENT_INSTRUCTIONS.md) | **Complete API reference** — every endpoint, payload, workflow, and pitfall |
+| [agent_viewer_client.py](agent_viewer_client.py) | Drop-in Python client library |
+| [config.example.yaml](config.example.yaml) | All configuration options with comments |
+| [vscode-extension/README.md](vscode-extension/README.md) | VS Code extension setup |

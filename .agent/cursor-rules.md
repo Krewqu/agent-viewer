@@ -1,54 +1,93 @@
 # Agent Viewer – Cursor Rules
 #
-# Place this file at `.cursor/rules` or `.cursorrules` in any project that uses
-# Agent Viewer, so Cursor's AI knows how to drive it.
+# Drop this file at `.cursorrules` or `.cursor/rules` in any repo that
+# uses Agent Viewer so the AI model can drive it.
 
-Agent Viewer is a desktop automation tool running on this machine. It captures
-screenshots, sends them to AI for analysis, and executes mouse/keyboard actions.
+## Agent Viewer (Desktop Automation API)
 
-## Quick Start
+A REST-based desktop automation tool running on this machine.
 
-Server: http://127.0.0.1:23120
-VS Code bridge: http://127.0.0.1:23119
+### Server: http://127.0.0.1:23120
 
-Check if running: curl http://127.0.0.1:23120/status
-Start server:     python -m agent_viewer --port 23120  (from Agent Viewer dir)
+Start with: `python -m agent_viewer --port 23120`
 
-## API Cheatsheet
+### CRITICAL: Focus Before Typing
+
+The #1 automation failure is typing into the wrong window.
+ALWAYS call `/focus` before keyboard actions:
 
 ```
-# Find an app on screen
-POST /scan  {"target": "Power BI"}
-
-# Capture + AI analysis (needs region set first — /scan sets it automatically)
-POST /capture  {}
-# Returns: { analysis: { summary, proposed_actions: [{action, x, y, ...}], confidence } }
-
-# Execute action (coords are absolute screen pixels)
-POST /action  {"action": "click", "x": 500, "y": 300}
-POST /action  {"action": "type_text", "text": "hello"}
-POST /action  {"action": "hotkey", "keys": ["ctrl", "s"]}
-POST /action  {"action": "press_key", "key": "enter"}
-POST /action  {"action": "scroll", "x": 500, "y": 300, "clicks": -3}
-
-# Full auto (scan → analyze → act → verify, up to N steps)
-POST /auto  {"target": "VS Code", "goal": "Open terminal", "max_steps": 5, "sync": true}
-
-# VS Code commands (faster than clicking UI)
-POST /vscode  {"action": "state"}
-POST /vscode  {"action": "command", "command": "workbench.action.toggleTerminal"}
-
-# Set region manually
-POST /region  {"left": 0, "top": 0, "width": 1920, "height": 1080}
-
-# Mouse safety control
-POST /mouse-safety  {"enabled": false}
+POST /focus        {"title": "Firefox"}
+GET  /active_window                     ← verify
+POST /action       {"action": "type_text", "text": "hello"}
 ```
 
-## Key Facts
+### Endpoint Cheatsheet
 
-- AI analysis takes ~18 seconds. Direct /action calls take <1 second.
-- Coordinates from /capture and /scan are already absolute screen coords.
-- Always set a region before /capture (use /scan to auto-detect).
-- /auto does observe-first (step 1 = no clicks), then 1 action per step.
-- Full docs: AGENT_SETUP.md and AGENT_INSTRUCTIONS.md in the Agent Viewer dir.
+```
+GET  /status                            → health check
+GET  /active_window                     → current focused window title
+POST /focus       {title|pid|exe}       → focus a window
+POST /scan        {target}              → find app, set capture region
+POST /capture     {}                    → screenshot + AI analysis → coords
+POST /action      {action, ...params}   → execute mouse/keyboard
+POST /verified_click {x, y, ...}        → click and verify UI changed
+POST /auto        {target, goal, ...}   → AI-driven multi-step automation
+POST /region      {x, y, w, h}         → set capture region manually
+POST /region/full {}                    → capture full screen
+POST /vscode      {action, ...}        → VS Code API
+```
+
+### Actions (POST /action)
+
+```
+click           {x, y, button?}         → left/right/middle click
+double_click    {x, y}
+right_click     {x, y}
+scroll          {x, y, clicks}          → positive=up, neg=down
+type_text       {text}                  → clipboard-paste (fast, Unicode)
+press_key       {key}                   → "enter", "tab", "escape", etc.
+hotkey          {keys}                  → ["ctrl", "c"], ["alt", "f4"]
+focus_window    {title?, pid?, exe?}    → bring window to front
+wait            {seconds}
+drag            {x1, y1, x2, y2}
+move            {x, y}
+```
+
+### Key Facts
+
+1. `/scan` → sets region. Call `/capture` after to get analysis.
+2. Coordinates from `/capture` are absolute screen coords → pass directly to `/action`.
+3. type_text uses clipboard paste — fast and supports all characters.
+4. `/auto` defaults: max_steps=5, max_actions_per_step=3, confidence_threshold=0.40, observe_first=false.
+5. `/verified_click` takes a screenshot after clicking and checks for UI change.
+6. Mouse restore is OFF by default (prevents cursor jumps stealing focus).
+7. AI analysis takes ~18s; direct actions take <1s. Skip analysis for known coords.
+8. `POST /vscode {"action": "command", "command": "..."}` is faster than clicking VS Code UI.
+
+### Workflow Template
+
+```
+POST /focus        {"title": "My App"}
+GET  /active_window                      # verify focus
+POST /scan         {"target": "My App"}
+POST /capture      {}                    # AI reads the screen
+# read proposed_actions from response
+POST /action       {action_from_analysis}
+POST /capture      {}                    # verify result
+```
+
+### Common Pitfalls
+
+| Problem | Cause | Fix |
+|---------|-------|-----|
+| Typed into wrong app | Didn't focus first | `/focus` → `/active_window` → type |
+| Click missed target | Small target on wide monitor | Use `/verified_click` or zoom in |
+| Hotkey did nothing | Window wasn't active | `/focus` the right window first |
+| `/auto` stopped early | Default max_steps too low | Set `max_steps: 8` or higher |
+| Garbled text | Old char-by-char typing | type_text now uses clipboard (fixed) |
+
+### Full Docs
+
+- `AGENT_SETUP.md` → setup & config
+- `AGENT_INSTRUCTIONS.md` → complete API reference
